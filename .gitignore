@@ -1,6 +1,7 @@
 .DS_Store
 bin/
 !bin/aadb.js
+aadb
 native/
 .gocache/
 dist/
