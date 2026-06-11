@@ -1,0 +1,33 @@
+{
+  "name": "agent-aadb",
+  "version": "0.1.0",
+  "description": "Android Debug Bridge CLI for LLM agents — Go binary, session workflow, JSON-first",
+  "bin": {
+    "aadb": "bin/aadb.js"
+  },
+  "scripts": {
+    "postinstall": "node scripts/install.js",
+    "preuninstall": "node scripts/uninstall.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/izzzzzi/agent-aadb.git"
+  },
+  "keywords": [
+    "adb",
+    "android",
+    "agent",
+    "llm",
+    "cli",
+    "automation",
+    "aadb"
+  ],
+  "author": "izzzzzi",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/izzzzzi/agent-aadb/issues"
+  },
+  "homepage": "https://github.com/izzzzzi/agent-aadb#readme",
+  "os": ["darwin", "linux"],
+  "cpu": ["x64", "arm64"]
+}
