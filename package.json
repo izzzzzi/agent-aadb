@@ -16,11 +16,20 @@
   "keywords": [
     "adb",
     "android",
+    "android-debug-bridge",
+    "android-automation",
+    "mobile-automation",
     "agent",
+    "ai-agent",
     "llm",
+    "llm-agent",
     "cli",
     "automation",
-    "aadb"
+    "go",
+    "developer-tools",
+    "agent-tools",
+    "session-workflow",
+    "json-first"
   ],
   "author": "izzzzzi",
   "license": "MIT",
