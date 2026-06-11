@@ -7,6 +7,7 @@ import (
 
 	"github.com/izzzzzi/agent-aadb/internal/device"
 	"github.com/izzzzzi/agent-aadb/internal/ids"
+	"github.com/izzzzzi/agent-aadb/internal/profile"
 	"github.com/izzzzzi/agent-aadb/internal/response"
 	"github.com/izzzzzi/agent-aadb/internal/session"
 	"github.com/izzzzzi/agent-aadb/internal/state"
@@ -18,13 +19,15 @@ func newConnectCommand() *cobra.Command {
 	var name string
 	var wireless bool
 	var wirelessAddr string
+	var profileName string
 
 	cmd := &cobra.Command{
 		Use:   "connect",
 		Short: "Bootstrap ADB connection and open a device session",
 		Example: `  aadb connect --auto -n myphone
   aadb connect -s emulator-5554 -n testing
-  aadb connect --wireless 192.168.1.100:5555 -n remote`,
+  aadb connect --wireless 192.168.1.100:5555 -n remote
+  aadb connect --profile gaming`,
 		Args: noPositionalArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Ensure state dirs exist
@@ -90,7 +93,30 @@ func newConnectCommand() *cobra.Command {
 				return writeError(cmd, "state_error", err.Error(), "")
 			}
 
-			return writeJSON(cmd, response.OK{
+			// Apply profile if specified
+			var profileResults map[string]string
+			var profileUsed string
+			if profileName != "" {
+				p, pErr := profile.Load(profileName)
+				if pErr != nil {
+					return writeError(cmd, "profile_not_found", fmt.Sprintf("profile %q not found", profileName), "")
+				}
+				profileUsed = profileName
+				adb := device.NewADB(serial)
+				runner := func(cmd string) (string, error) {
+					out, _, err := adb.Shell(cmd)
+					return out, err
+				}
+				profileResults = p.Apply(serial, runner)
+				if name == "" && p.App != "" {
+					name = p.App
+				}
+				if name == "" && p.Description != "" {
+					name = p.Description
+				}
+			}
+
+			resp := response.OK{
 				"ok":      true,
 				"sid":     sid,
 				"session": name,
@@ -112,7 +138,13 @@ func newConnectCommand() *cobra.Command {
 					"close":   fmt.Sprintf("aadb session close -s %s", sid),
 				},
 				"created_at": rec.CreatedAt.Format(time.RFC3339),
-			})
+			}
+			if profileUsed != "" {
+				resp["profile"] = profileUsed
+				resp["profile_results"] = profileResults
+			}
+
+			return writeJSON(cmd, resp)
 		},
 	}
 
@@ -120,5 +152,6 @@ func newConnectCommand() *cobra.Command {
 	cmd.Flags().StringVarP(&name, "name", "n", "", "session name")
 	cmd.Flags().BoolVar(&wireless, "wireless", false, "connect via wireless ADB")
 	cmd.Flags().StringVar(&wirelessAddr, "addr", "", "wireless device address (IP:PORT)")
+	cmd.Flags().StringVar(&profileName, "profile", "", "device profile to apply on connect")
 	return cmd
 }

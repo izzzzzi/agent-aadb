@@ -411,7 +411,7 @@ func newProfileCommand() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return writeInvalidArgs(cmd, "profile subcommand required", "list, show, create, delete")
+			return writeInvalidArgs(cmd, "profile subcommand required", "list, show, create, update, delete, exec, apply")
 		},
 	}
 
@@ -419,7 +419,10 @@ func newProfileCommand() *cobra.Command {
 		newProfileListCommand(),
 		newProfileShowCommand(),
 		newProfileCreateCommand(),
+		newProfileUpdateCommand(),
 		newProfileDeleteCommand(),
+		newProfileExecCommand(),
+		newProfileApplyCommand(),
 	)
 	for _, child := range cmd.Commands() {
 		child.SetHelpFunc(writeCommandHelp)
@@ -467,18 +470,43 @@ func newProfileShowCommand() *cobra.Command {
 }
 
 func newProfileCreateCommand() *cobra.Command {
-	var initScript string
+	var app, activity, initScript, device, description, orientation string
+	var brightness int
+	var stayAwake, autoRotate bool
+	var tags []string
 
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a device profile",
 		Args:  cobra.ExactArgs(1),
+		Long: `Create a named device profile with settings.
+
+Examples:
+  aadb profile create gaming --app com.example.game --orientation landscape --stay-awake
+  aadb profile create testing --init-script "input keyevent 82" --tags testing,demo
+  aadb profile create demo --device emulator-5554 --app com.example --brightness 200`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			now := time.Now().UTC().Format(time.RFC3339)
 			p := profile.Profile{
-				Name:       args[0],
-				InitScript: initScript,
-				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+				Name:        args[0],
+				App:         app,
+				Activity:    activity,
+				InitScript:  initScript,
+				Device:      device,
+				Description: description,
+				Tags:        tags,
+				CreatedAt:   now,
 			}
+
+			if orientation != "" || brightness > 0 || cmd.Flags().Changed("stay-awake") {
+				p.Screen = &profile.ScreenSettings{
+					Orientation: orientation,
+					Brightness:  brightness,
+					StayAwake:   stayAwake,
+					AutoRotate:  autoRotate,
+				}
+			}
+
 			if err := profile.Save(p); err != nil {
 				return writeError(cmd, "profile_error", err.Error(), "")
 			}
@@ -489,7 +517,16 @@ func newProfileCreateCommand() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&initScript, "init-script", "", "shell commands to run on profile connect")
+	cmd.Flags().StringVar(&app, "app", "", "package to auto-launch on connect")
+	cmd.Flags().StringVar(&activity, "activity", "", "specific activity to launch")
+	cmd.Flags().StringVar(&initScript, "init-script", "", "shell commands to run on connect")
+	cmd.Flags().StringVar(&device, "device", "", "device serial to auto-connect")
+	cmd.Flags().StringVar(&description, "description", "", "human-readable description")
+	cmd.Flags().StringVar(&orientation, "orientation", "", "screen orientation (portrait/landscape)")
+	cmd.Flags().IntVar(&brightness, "brightness", 0, "screen brightness (0-255, 0=system)")
+	cmd.Flags().BoolVar(&stayAwake, "stay-awake", false, "enable stay awake")
+	cmd.Flags().BoolVar(&autoRotate, "auto-rotate", true, "enable auto-rotate")
+	cmd.Flags().StringSliceVar(&tags, "tags", nil, "comma-separated tags (e.g., gaming,testing,demo)")
 	return cmd
 }
 
@@ -508,5 +545,155 @@ func newProfileDeleteCommand() *cobra.Command {
 			})
 		},
 	}
+	return cmd
+}
+
+func newProfileUpdateCommand() *cobra.Command {
+	var app, activity, initScript, device, description, orientation string
+	var brightness int
+	var stayAwake, autoRotate bool
+	var tags []string
+
+	cmd := &cobra.Command{
+		Use:   "update",
+		Short: "Update profile fields",
+		Args:  cobra.ExactArgs(1),
+		Long: `Update specific fields of an existing profile.
+Only specified fields are changed.
+
+Examples:
+  aadb profile update gaming --app "com.example.game" --orientation landscape
+  aadb profile update testing --tags "newtag"`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := profile.Load(args[0])
+			if err != nil {
+				return writeError(cmd, "profile_not_found", fmt.Sprintf("profile %q not found", args[0]), "")
+			}
+
+			if cmd.Flags().Changed("app") { p.App = app }
+			if cmd.Flags().Changed("activity") { p.Activity = activity }
+			if cmd.Flags().Changed("init-script") { p.InitScript = initScript }
+			if cmd.Flags().Changed("device") { p.Device = device }
+			if cmd.Flags().Changed("description") { p.Description = description }
+			if cmd.Flags().Changed("tags") { p.Tags = tags }
+
+			if cmd.Flags().Changed("orientation") || cmd.Flags().Changed("brightness") ||
+				cmd.Flags().Changed("stay-awake") || cmd.Flags().Changed("auto-rotate") {
+				if p.Screen == nil {
+					p.Screen = &profile.ScreenSettings{}
+				}
+				if cmd.Flags().Changed("orientation") { p.Screen.Orientation = orientation }
+				if cmd.Flags().Changed("brightness") { p.Screen.Brightness = brightness }
+				if cmd.Flags().Changed("stay-awake") { p.Screen.StayAwake = stayAwake }
+				if cmd.Flags().Changed("auto-rotate") { p.Screen.AutoRotate = autoRotate }
+			}
+
+			p.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+			if err := profile.Save(p); err != nil {
+				return writeError(cmd, "profile_error", err.Error(), "")
+			}
+			return writeJSON(cmd, response.OK{
+				"ok":      true,
+				"profile": p,
+				"updated": args[0],
+			})
+		},
+	}
+
+	cmd.Flags().StringVar(&app, "app", "", "package to auto-launch")
+	cmd.Flags().StringVar(&activity, "activity", "", "specific activity to launch")
+	cmd.Flags().StringVar(&initScript, "init-script", "", "shell commands to run on connect")
+	cmd.Flags().StringVar(&device, "device", "", "device serial to auto-connect")
+	cmd.Flags().StringVar(&description, "description", "", "human-readable description")
+	cmd.Flags().StringVar(&orientation, "orientation", "", "screen orientation (portrait/landscape)")
+	cmd.Flags().IntVar(&brightness, "brightness", 0, "screen brightness (0-255, 0=system)")
+	cmd.Flags().BoolVar(&stayAwake, "stay-awake", false, "enable stay awake")
+	cmd.Flags().BoolVar(&autoRotate, "auto-rotate", true, "enable auto-rotate")
+	cmd.Flags().StringSliceVar(&tags, "tags", nil, "comma-separated tags")
+	return cmd
+}
+
+func newProfileExecCommand() *cobra.Command {
+	var sid string
+
+	cmd := &cobra.Command{
+		Use:   "exec",
+		Short: "Apply profile settings (init, screen, app) to an active session",
+		Args:  cobra.ExactArgs(1),
+		Long: `Run init script, apply screen settings, and launch the configured app
+for a profile against an active session.
+
+Example:
+  aadb profile exec gaming -s SID`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if sid == "" {
+				return writeError(cmd, "invalid_args", "--sid is required", "")
+			}
+			rec, ok := session.Get(sid)
+			if !ok {
+				return writeError(cmd, "session_not_found", fmt.Sprintf("session %s not found", sid), "")
+			}
+			p, err := profile.Load(args[0])
+			if err != nil {
+				return writeError(cmd, "profile_not_found", fmt.Sprintf("profile %q not found", args[0]), "")
+			}
+			adb := device.NewADB(rec.Device.Serial)
+			runner := func(cmd string) (string, error) {
+				out, _, err := adb.Shell(cmd)
+				return out, err
+			}
+			results := p.Apply(rec.Device.Serial, runner)
+			seq, _ := session.IncrementSeq(sid)
+			return writeJSON(cmd, response.OK{
+				"ok":      true,
+				"sid":     sid,
+				"seq":     seq,
+				"profile": args[0],
+				"results": results,
+			})
+		},
+	}
+
+	cmd.Flags().StringVarP(&sid, "sid", "s", "", "session id")
+	return cmd
+}
+
+func newProfileApplyCommand() *cobra.Command {
+	var sid string
+
+	cmd := &cobra.Command{
+		Use:   "apply",
+		Short: "Apply profile settings to a session (alias for profile exec)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if sid == "" {
+				return writeError(cmd, "invalid_args", "--sid is required", "")
+			}
+			rec, ok := session.Get(sid)
+			if !ok {
+				return writeError(cmd, "session_not_found", fmt.Sprintf("session %s not found", sid), "")
+			}
+			p, err := profile.Load(args[0])
+			if err != nil {
+				return writeError(cmd, "profile_not_found", fmt.Sprintf("profile %q not found", args[0]), "")
+			}
+			adb := device.NewADB(rec.Device.Serial)
+			runner := func(cmd string) (string, error) {
+				out, _, err := adb.Shell(cmd)
+				return out, err
+			}
+			results := p.Apply(rec.Device.Serial, runner)
+			seq, _ := session.IncrementSeq(sid)
+			return writeJSON(cmd, response.OK{
+				"ok":      true,
+				"sid":     sid,
+				"seq":     seq,
+				"profile": args[0],
+				"results": results,
+			})
+		},
+	}
+
+	cmd.Flags().StringVarP(&sid, "sid", "s", "", "session id")
 	return cmd
 }
