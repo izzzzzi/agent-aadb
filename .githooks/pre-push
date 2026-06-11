@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+ref=$(git symbolic-ref HEAD 2>/dev/null || true)
+if [ -z "$ref" ]; then
+  echo "pre-push: detached HEAD, skipping version check"
+  exit 0
+fi
+
+branch=$(basename "$ref")
+if [ "$branch" != "main" ]; then
+  exit 0
+fi
+
+current_commit=$(git rev-parse HEAD)
+pkg_version=$(node -p "require('./package.json').version" 2>/dev/null || echo "")
+
+if [ -z "$pkg_version" ]; then
+  echo "pre-push: WARNING — could not read package.json version"
+  exit 0
+fi
+
+expected_tag="v${pkg_version}"
+if git rev-parse "refs/tags/${expected_tag}" >/dev/null 2>&1; then
+  tag_commit=$(git rev-parse "refs/tags/${expected_tag}")
+  if [ "$tag_commit" != "$current_commit" ]; then
+    echo ""
+    echo "ERROR: tag ${expected_tag} points to ${tag_commit}"
+    echo "       but HEAD is ${current_commit}"
+    echo "       Either move the tag or bump package.json version."
+    echo ""
+    exit 1
+  fi
+fi
+
+echo "pre-push: version ok (${expected_tag})"

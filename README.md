@@ -1,83 +1,191 @@
 # agent-aadb
 
+[![CI](https://github.com/izzzzzi/agent-aadb/actions/workflows/ci.yml/badge.svg)](https://github.com/izzzzzi/agent-aadb/actions/workflows/ci.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/izzzzzi/agent-aadb)](https://github.com/izzzzzi/agent-aadb/releases)
+[![npm](https://img.shields.io/npm/v/agent-aadb)](https://www.npmjs.com/package/agent-aadb)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**aadb** — Android Debug Bridge CLI для LLM-агентов. Единый Go бинарник, session-based workflow, JSON-first контракт, token-экономичный вывод.
+Язык: Русский | [English](README.en.md)
 
-Входит в семейство agent-* (agent-assh, agent-aget, agent-asearch).
+ADB-инструмент для LLM-агентов.
+
+`aadb` подготавливает ADB-доступ к Android-устройству, открывает persistent сессию и не тащит большой вывод в контекст агента. Команды сначала возвращают компактный JSON с метаданными, а агент читает только нужные строки.
 
 ## Быстрый старт
 
 ```bash
-go build -o aadb ./cmd/aadb
+npm i -g agent-aadb
 
-# Подключиться к устройству
-./aadb connect --auto -n myphone
-
-# Понять что на экране
-./aadb observe -s SID --width 540
-
-# Взаимодействие
-./aadb tap -s SID --ref @e1
-./aadb type -s SID --text "hello"
-
-# Закрыть сессию
-./aadb session close -s SID
+# Подключиться к первому найденному устройству
+aadb connect -s emulator-5554 -n mydevice
 ```
 
-## Архитектура
+Если устройство одно, serial можно не указывать:
 
+```bash
+aadb connect --auto -n myphone
 ```
-aadb connect --auto     → USB bootstrap → device info → sid + next_commands
-aadb observe -s SID     → screenshot + UI tree → refs (@e1, @i1)
-aadb tap/type/key       → взаимодействие по ref или координатам
-aadb session exec/read  → shell команды с пагинированным выводом
-aadb session close      → cleanup
+
+`connect` возвращает session id и `next_commands`:
+
+```json
+{
+  "ok": true,
+  "sid": "a1b2c3d4",
+  "session": "mydevice",
+  "device": {
+    "serial": "emulator-5554",
+    "model": "sdk_gphone64_arm64",
+    "api_level": 35
+  },
+  "next_commands": {
+    "exec": "aadb session exec -s a1b2c3d4 -- \"<command>\"",
+    "read": "aadb session read -s a1b2c3d4 --seq 1 --limit 50",
+    "observe": "aadb observe -s a1b2c3d4 --width 540",
+    "close": "aadb session close -s a1b2c3d4"
+  }
+}
 ```
+
+Дальше работайте через session API:
+
+```bash
+aadb observe -s a1b2c3d4 --width 540
+aadb tap -s a1b2c3d4 --ref @e1
+aadb type -s a1b2c3d4 --text "hello"
+aadb session exec -s a1b2c3d4 -- "dumpsys battery"
+aadb session read -s a1b2c3d4 --seq 1 --limit 50
+aadb session close -s a1b2c3d4
+```
+
+## Что делает connect
+
+`aadb connect`:
+
+- определяет подключённое Android-устройство (USB или emulator);
+- проверяет доступность через `adb get-state`;
+- собирает информацию об устройстве (модель, Android, API level, батарея, экран);
+- создаёт локальную session registry;
+- возвращает `sid`, `device` и `next_commands`.
 
 ## Команды
 
-- `connect` — bootstrap сессии (USB, wireless, auto)
-- `observe` — скриншот + UI tree с refs
-- `tap` — тап по ref/text/координатам
-- `type` — ввод текста
-- `key` — клавиши (HOME, BACK, ENTER...)
-- `swipe` / `scroll` — свайпы и скролл
-- `open` — deep link / URL
-- `app` — управление приложениями
-- `screen` — управление экраном
-- `shell` — raw adb shell команды
-- `logcat` — чтение логов
-- `file` — push/pull файлов
-- `device` — список/info устройств
-- `forward` — port forwarding
-- `profile` — device profiles
-- `session` — управление сессиями
-- `doctor` — проверка окружения
+- `aadb connect`: первый bootstrap и открытие session.
+- `aadb connect --wireless --addr IP:PORT`: беспроводное подключение.
+- `aadb observe`: скриншот + UI element tree с refs (@e1, @i1).
+- `aadb tap`: тап по ref, тексту или координатам.
+- `aadb type`: ввод текста в поле.
+- `aadb key`: клавиши (HOME, BACK, ENTER, VOLUME_UP...).
+- `aadb swipe`: свайп между точками.
+- `aadb scroll`: умный скролл с авто-расчётом координат.
+- `aadb open`: открыть URL / deep link.
+- `aadb app list|launch|stop|install|uninstall`: управление приложениями.
+- `aadb screen on|off|status|rotation|screenshot`: управление экраном.
+- `aadb session exec|read|close|list|gc`: persistent workflow.
+- `aadb shell`: raw ADB shell команда.
+- `aadb logcat`: чтение логов.
+- `aadb file list|push|pull`: файловые операции.
+- `aadb device list|info`: управление устройствами.
+- `aadb forward add|list|remove`: port forwarding.
+- `aadb profile list|show|create|delete`: device profiles.
+- `aadb doctor`: проверка окружения (adb, devices).
+- `aadb version`: метаданные версии.
 
-## Структура проекта
+## Экономия токенов
 
-```
-cmd/aadb/main.go       — точка входа
-internal/cli/          — cobra команды
-internal/device/       — ADB wrapper
-internal/ui/           — парсинг UI hierarchy → refs
-internal/session/      — управление сессиями
-internal/response/     — JSON контракт
-internal/state/        — локальное состояние
-internal/ids/          — генерация session id
-internal/input/        — key codes
-internal/screenshot/   — screenshot helpers
-internal/profile/      — device profiles
-internal/doctor/       — проверка окружения
-internal/audit/        — audit логгинг
-internal/agenthelp/    — JSON help для агентов
+Сначала смотрите метаданные, потом читайте нужные окна вывода:
+
+```bash
+aadb session exec -s SID -- "dumpsys battery"
+aadb session read -s SID --seq 1 --limit 50
+aadb session read -s SID --seq 1 --stream stderr --limit 50
 ```
 
-## Зависимости
+`--raw` используйте только для пайпов или точного вывода:
 
-Только `github.com/spf13/cobra` (и его pflag).
+```bash
+aadb session read -s SID --seq 1 --raw
+```
 
-## Лицензия
+## Примеры для agent CLI
 
-MIT
+Вставьте эту инструкцию в Codex, Claude Code, OpenCode или другой terminal agent перед ADB-задачей:
+
+```text
+Используй `aadb` для ADB-задач.
+
+Сначала подключись к устройству:
+aadb connect --auto -n work
+
+Сохрани returned sid. Для понимания экрана используй:
+aadb observe -s SID --width 540
+
+Для действий используй refs из observe (@e1 — элементы, @i1 — поля ввода):
+aadb tap -s SID --ref @e1
+aadb type -s SID --ref @i1 --text "hello"
+aadb key -s SID ENTER
+
+Для shell команд:
+aadb session exec -s SID -- "dumpsys battery"
+aadb session read -s SID --seq 1 --limit 50
+
+Всегда закрывай сессию:
+aadb session close -s SID
+```
+
+Короткие варианты для популярных CLI:
+
+```text
+Codex: Используй `aadb` для всего ADB-доступа. Начни с `aadb connect --auto -n NAME`; сохрани sid; используй observe для понимания экрана; tap/type для взаимодействия; всегда закрывай сессию.
+```
+
+```text
+Claude Code: Перед ADB-работой установи/запусти `aadb`. Используй `aadb connect`, затем observe, tap/type по refs, session exec/read для shell. Закрывай сессию после.
+```
+
+```text
+OpenCode: Используй `aadb connect` для bootstrap, observe для UI tree, tap/type по refs. Не смешивай sid разных сессий. Запускай `aadb doctor` для проверки.
+```
+
+## Безопасность
+
+- Пароли и токены только через env-переменные. Флага `--password` нет.
+- Значения паролей не пишутся в audit logs.
+- Текст команд хешируется в audit logs.
+- Сессии изолированы по SID.
+
+## Плюсы
+
+- Одна команда делает bootstrap + device info + session.
+- Большой вывод не попадает в контекст агента без явного чтения.
+- Persistent sessions сохраняют seq между командами.
+- JSON-ответы стабильны для парсинга агентом.
+- Snapshot refs (@e1, @i1) для точного таргетинга.
+- Единый session-based workflow как assh, aget, asearch.
+
+## Ограничения
+
+- Требует установленного ADB (`adb` на PATH).
+- UI tree через `uiautomator` — может не работать на Android < 4.3.
+- `monitor` и `audio capture` из adb-claw пока не реализованы.
+- Интерактивные unlock patterns не поддерживаются в v1.
+
+## Ручная установка
+
+`npm i -g agent-aadb` ставит wrapper, который скачивает подходящий Go-бинарь из GitHub Releases. Архивы можно скачать вручную:
+
+```text
+https://github.com/izzzzzi/agent-aadb/releases
+```
+
+Или соберите из исходников:
+
+```bash
+git clone https://github.com/izzzzzi/agent-aadb
+cd agent-aadb
+go build -o aadb ./cmd/aadb
+```
+
+## English
+
+See [README.en.md](README.en.md).

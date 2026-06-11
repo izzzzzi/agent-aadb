@@ -1,20 +1,12 @@
 #!/usr/bin/env node
+'use strict';
 
-/**
- * preuninstall script for agent-aadb.
- */
+const fs = require('node:fs');
+const path = require('node:path');
 
-const { existsSync, rmSync } = require('fs');
-const { resolve } = require('path');
+const nativeBin = path.join(__dirname, '..', 'native', process.platform === 'win32' ? 'aadb.exe' : 'aadb');
 
-const binPaths = [
-  resolve(__dirname, '..', 'bin', 'aadb'),
-  resolve(__dirname, '..', 'bin', 'aadb.exe'),
-];
-
-for (const binPath of binPaths) {
-  if (existsSync(binPath)) {
-    rmSync(binPath);
-    console.log(`[agent-aadb] Removed ${binPath}`);
-  }
+if (fs.existsSync(nativeBin)) {
+  fs.rmSync(nativeBin);
+  console.log(`[agent-aadb] Removed ${nativeBin}`);
 }

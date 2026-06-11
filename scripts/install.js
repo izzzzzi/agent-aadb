@@ -1,110 +1,156 @@
-#!/usr/bin/env node
+'use strict';
 
-/**
- * postinstall script for agent-aadb.
- * Downloads the platform-appropriate Go binary from GitHub Releases.
- * Mirrors the approach used by agent-assh, agent-aget, agent-asearch.
- */
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const https = require('node:https');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const pkg = require('../package.json');
+const { target } = require('./platform');
 
-const { existsSync, mkdirSync, chmodSync, writeFileSync, createWriteStream } = require('fs');
-const { resolve, join } = require('path');
-const { platform, arch } = require('os');
-const https = require('https');
-const { spawnSync } = require('child_process');
+const root = path.join(__dirname, '..');
+const nativeDir = path.join(root, 'native');
 
-const PKG_VERSION = process.env.npm_package_version || '0.1.0';
-const REPO = 'izzzzzi/agent-aadb';
-const BIN_DIR = resolve(__dirname, '..', 'bin');
-
-function getPlatformBinary() {
-  const osMap = {
-    darwin: 'darwin',
-    linux: 'linux',
-    win32: 'windows',
-  };
-  const archMap = {
-    x64: 'amd64',
-    arm64: 'arm64',
-    arm: 'arm64',
-  };
-  const osName = osMap[platform()];
-  const archName = archMap[arch()];
-  if (!osName || !archName) {
-    return null;
-  }
-  const ext = osName === 'windows' ? '.exe' : '';
-  return `aadb-${osName}-${archName}${ext}`;
+function ensureNativeDir() {
+  fs.mkdirSync(nativeDir, { recursive: true });
 }
 
-function download(url, dest) {
+function binaryPath(info) {
+  return path.join(nativeDir, `aadb${info.ext}`);
+}
+
+function writeFakeExecutable(info) {
+  ensureNativeDir();
+  const body = process.platform === 'win32'
+    ? '#!/usr/bin/env node\r\nconsole.log(`aadb smoke ${process.argv.slice(2).join(" ")}`);\r\n'
+    : '#!/bin/sh\necho "aadb smoke $*"\n';
+  fs.writeFileSync(binaryPath(info), body, { mode: 0o755 });
+  fs.chmodSync(binaryPath(info), 0o755);
+}
+
+function download(url, destination) {
   return new Promise((resolve, reject) => {
-    const file = createWriteStream(dest, { mode: 0o755 });
-    https.get(url, (response) => {
-      if (response.statusCode === 302 || response.statusCode === 301) {
-        file.close();
-        download(response.headers.location, dest).then(resolve).catch(reject);
+    const request = https.get(url, (response) => {
+      if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
+        response.resume();
+        download(response.headers.location, destination).then(resolve, reject);
         return;
       }
+
       if (response.statusCode !== 200) {
-        file.close();
-        reject(new Error(`HTTP ${response.statusCode}: ${response.statusMessage}`));
+        response.resume();
+        reject(new Error(`Download failed (${response.statusCode}): ${url}`));
         return;
       }
+
+      const file = fs.createWriteStream(destination);
       response.pipe(file);
-      file.on('finish', () => {
-        file.close();
-        chmodSync(dest, 0o755);
-        resolve();
-      });
-    }).on('error', (err) => {
-      file.close();
-      reject(err);
+      file.on('finish', () => file.close(resolve));
+      file.on('error', reject);
     });
+
+    request.on('error', reject);
   });
 }
 
-async function main() {
-  const binaryName = getPlatformBinary();
-  if (!binaryName) {
-    console.warn(`[agent-aadb] Unsupported platform: ${platform()} ${arch()}. Skipping binary download.`);
-    console.warn(`[agent-aadb] Build from source: git clone https://github.com/${REPO}.git && cd agent-aadb && go build -o aadb ./cmd/aadb`);
-    return;
+function checksumFor(checksums, archive) {
+  for (const line of checksums.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const match = trimmed.match(/^([a-fA-F0-9]{64})\s+\*?(.+)$/);
+    if (match && path.basename(match[2]) === archive) {
+      return match[1].toLowerCase();
+    }
   }
+  throw new Error(`No checksum found for ${archive}`);
+}
 
-  const destPath = join(BIN_DIR, platform() === 'win32' ? 'aadb.exe' : 'aadb');
+function sha256(filePath) {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
 
-  // If binary already exists, skip
-  if (existsSync(destPath)) {
-    console.log(`[agent-aadb] Binary already exists at ${destPath}`);
-    return;
-  }
-
-  // Try local binary first (source build)
-  const localBin = resolve(__dirname, '..', 'aadb');
-  if (existsSync(localBin)) {
-    console.log(`[agent-aadb] Using local binary at ${localBin}`);
-    writeFileSync(join(BIN_DIR, 'aadb'), ''); // placeholder, will be replaced
-    return;
-  }
-
-  // Download from GitHub Releases
-  const url = `https://github.com/${REPO}/releases/download/v${PKG_VERSION}/${binaryName}`;
-  console.log(`[agent-aadb] Downloading aadb ${PKG_VERSION} for ${platform()} ${arch()}...`);
-
-  if (!existsSync(BIN_DIR)) {
-    mkdirSync(BIN_DIR, { recursive: true });
-  }
-
-  try {
-    await download(url, destPath);
-    console.log(`[agent-aadb] Installed aadb to ${destPath}`);
-  } catch (err) {
-    console.warn(`[agent-aadb] Failed to download binary: ${err.message}`);
-    console.warn(`[agent-aadb] Build from source: cd agent-aadb && go build -o aadb ./cmd/aadb`);
+function verifyChecksum(archivePath, checksumsPath, archive) {
+  const expected = checksumFor(fs.readFileSync(checksumsPath, 'utf8'), archive);
+  const actual = sha256(archivePath);
+  if (actual !== expected) {
+    throw new Error(`Checksum mismatch for ${archive}: expected ${expected}, got ${actual}`);
   }
 }
 
-main().catch((err) => {
-  console.error(`[agent-aadb] Install failed: ${err.message}`);
-  process.exit(0); // Non-fatal: don't break npm install
+function powershellCommand() {
+  for (const candidate of ['powershell.exe', 'powershell', 'pwsh']) {
+    try {
+      execFileSync(candidate, ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], { stdio: 'ignore' });
+      return candidate;
+    } catch (_) {}
+  }
+  throw new Error('PowerShell is required to extract Windows zip archives');
+}
+
+function extractArchive(archivePath, destination, info) {
+  fs.mkdirSync(destination, { recursive: true });
+  if (info.archiveExt === '.zip') {
+    const ps = powershellCommand();
+    execFileSync(ps, [
+      '-NoProfile', '-Command',
+      'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force',
+      archivePath, destination,
+    ], { stdio: 'inherit' });
+    return;
+  }
+  execFileSync('tar', ['-xzf', archivePath, '-C', destination], { stdio: 'inherit' });
+}
+
+function findExtractedBinary(directory, info) {
+  const wanted = `aadb${info.ext}`;
+  const entries = fs.readdirSync(directory, { withFileTypes: true });
+  for (const entry of entries) {
+    const entryPath = path.join(directory, entry.name);
+    if (entry.isFile() && entry.name === wanted) return entryPath;
+    if (entry.isDirectory()) {
+      const found = findExtractedBinary(entryPath, info);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+async function main() {
+  const info = target();
+
+  if (process.env.AGENT_AADB_SKIP_DOWNLOAD === '1') {
+    writeFakeExecutable(info);
+    return;
+  }
+
+  const version = `v${pkg.version}`;
+  const archive = `aadb_${pkg.version}_${info.os}_${info.arch}${info.archiveExt}`;
+  const baseUrl = `https://github.com/izzzzzi/agent-aadb/releases/download/${version}`;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-aadb-'));
+  const archivePath = path.join(tmp, archive);
+  const checksumsPath = path.join(tmp, 'checksums.txt');
+  const extractDir = path.join(tmp, 'extract');
+
+  try {
+    await download(`${baseUrl}/${archive}`, archivePath);
+    await download(`${baseUrl}/checksums.txt`, checksumsPath);
+    verifyChecksum(archivePath, checksumsPath, archive);
+    extractArchive(archivePath, extractDir, info);
+    const extracted = findExtractedBinary(extractDir, info);
+    if (!extracted) throw new Error(`Archive did not contain aadb${info.ext}`);
+    ensureNativeDir();
+    fs.copyFileSync(extracted, binaryPath(info));
+    fs.chmodSync(binaryPath(info), 0o755);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exit(1);
 });

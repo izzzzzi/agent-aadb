@@ -1,28 +1,40 @@
 #!/usr/bin/env node
+'use strict';
 
-/**
- * aadb — Android Debug Bridge CLI for LLM agents.
- * npm wrapper: finds the native Go binary and executes it.
- */
+const path = require('node:path');
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
 
-const { resolve } = require('path');
-const { spawn } = require('child_process');
+const ext = process.platform === 'win32' ? '.exe' : '';
+const binary = path.join(__dirname, '..', 'native', `aadb${ext}`);
+const args = process.argv.slice(2);
+let command = binary;
+let commandArgs = args;
 
-const binDir = __dirname;
-const binName = process.platform === 'win32' ? 'aadb.exe' : 'aadb';
-const binPath = resolve(binDir, binName);
-
-// Try local binary first (dev/build mode)
-const { existsSync } = require('fs');
-if (!existsSync(binPath)) {
-  // Fallback: try global install
-  const globalPath = resolve(binDir, '..', 'node_modules', 'agent-aadb', 'bin', binName);
-  if (existsSync(globalPath)) {
-    spawn(globalPath, process.argv.slice(2), { stdio: 'inherit' });
-  } else {
-    console.error('aadb binary not found. Run `npm run postinstall` or install the Go binary manually.');
-    process.exit(1);
-  }
-} else {
-  spawn(binPath, process.argv.slice(2), { stdio: 'inherit' });
+if (!fs.existsSync(binary)) {
+  console.error(`aadb binary not found at ${binary}; reinstall agent-aadb or rerun postinstall`);
+  process.exit(1);
 }
+
+if (process.platform === 'win32') {
+  const header = fs.readFileSync(binary).subarray(0, 2);
+  if (header.toString('ascii') !== 'MZ') {
+    command = process.execPath;
+    commandArgs = [binary, ...args];
+  }
+}
+
+const result = spawnSync(command, commandArgs, {
+  stdio: 'inherit',
+});
+
+if (result.error) {
+  console.error(result.error.message);
+  process.exit(1);
+}
+
+if (result.signal) {
+  process.kill(process.pid, result.signal);
+}
+
+process.exit(result.status === null ? 1 : result.status);
