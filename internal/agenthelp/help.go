@@ -43,6 +43,7 @@ func RootHelp() HelpPayload {
 			"type":        "aadb type -s SID --text \"hello\"",
 			"key":         "aadb key -s SID HOME",
 			"scroll":      "aadb scroll -s SID down --pages 3",
+			"wait":        "aadb wait -s SID --text \"Submit\" --timeout 10000",
 			"session_exec": "aadb session exec -s SID -- \"dumpsys battery\"",
 			"session_read": "aadb session read -s SID --seq 1 --limit 50",
 			"session_list": "aadb session list",

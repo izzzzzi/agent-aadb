@@ -47,6 +47,7 @@ func NewRootCommand() *cobra.Command {
 		newAppCommand(),
 		newScreenCommand(),
 		newLogcatCommand(),
+		newWaitCommand(),
 		newShellCommand(),
 		newFileCommand(),
 		newDeviceCommand(),
