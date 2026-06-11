@@ -197,22 +197,22 @@ func (e *Element) Center() (int, int) {
 func guessType(className string) string {
 	className = strings.ToLower(className)
 	switch {
-	case strings.Contains(className, "button"):
-		return "button"
-	case strings.Contains(className, "edittext"), strings.Contains(className, "edit_text"):
-		return "edittext"
-	case strings.Contains(className, "image"):
-		return "image"
-	case strings.Contains(className, "text"):
-		return "text"
 	case strings.Contains(className, "checkbox"):
 		return "checkbox"
 	case strings.Contains(className, "radio"):
 		return "radio"
 	case strings.Contains(className, "switch"):
 		return "switch"
+	case strings.Contains(className, "button"):
+		return "button"
+	case strings.Contains(className, "edittext"), strings.Contains(className, "edit_text"):
+		return "edittext"
+	case strings.Contains(className, "image"):
+		return "image"
 	case strings.Contains(className, "spinner"):
 		return "dropdown"
+	case strings.Contains(className, "text"):
+		return "text"
 	case strings.Contains(className, "list"):
 		return "list"
 	case strings.Contains(className, "web"):
